@@ -49,10 +49,11 @@ describe("editorChoices", () => {
     expect(labels(status, "  ")).toEqual(labels(status))
     const all = editorChoices(country)
     expect(all).toHaveLength(249)
-    expect(all.slice(0, 2).map((c) => c.label)).toEqual([
-      "Afghanistan",
-      "Albania",
-    ])
+    // Sorted by name in the host's collation; Åland sits among the As or
+    // after the Zs depending on the locale.
+    const names = all.map((c) => c.label)
+    expect(names).toEqual([...names].sort(new Intl.Collator().compare))
+    expect(names[0]).toBe("Afghanistan")
     expect(labels(name)).toEqual([])
   })
 
