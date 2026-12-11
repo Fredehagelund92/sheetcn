@@ -8,7 +8,11 @@ export { createSheetCoreRowModel } from "./row-model.js"
 export {
   SheetController,
   type ColumnMeasurer,
+  type ColumnMenuAnchor,
+  type ColumnMenuState,
   type EditState,
+  type HeaderChangeHandler,
+  type HeaderEditState,
   type KeyboardEventLike,
   type SelectMode,
   type Sheet,
@@ -27,12 +31,14 @@ export {
   rangeForTargets,
   targetOfElement,
   useSheetPointer,
+  type ContextMenuEventLike,
   type HitTest,
   type MouseEventLike,
   type PointerEventLike,
   type PointerTarget,
   type SheetPointerOptions,
 } from "./pointer.js"
+export { useSheetFocusReturn, type SheetFocusReturnOptions } from "./focus.js"
 export {
   useSheetColumnVirtualizer,
   useSheetRowVirtualizer,

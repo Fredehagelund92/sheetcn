@@ -19,6 +19,7 @@ import {
   type ColumnSizing,
   type Direction,
   type EditMode,
+  type Issue,
   type KeyInput,
   type Navigation,
   type RowSpan,
@@ -44,11 +45,44 @@ export type EditState = {
   error: string | null
 }
 
+/** The header whose name is being edited. */
+export type HeaderEditState = {
+  columnId: string
+  /** The name typed so far. */
+  draft: string
+  /** Why the name was not taken on the last commit, or null. */
+  error: string | null
+}
+
+/** Where a column menu opens. */
+export type ColumnMenuAnchor =
+  /** At a point in the viewport, such as where a right click was. */
+  | { type: "point"; x: number; y: number }
+  /** Below the column's header, for a menu opened from the keyboard. */
+  | { type: "header" }
+
+/** The column whose menu is open, and where. The view draws the menu. */
+export type ColumnMenuState = { columnId: string; anchor: ColumnMenuAnchor }
+
+/**
+ * Called with a header's new name (trimmed, not empty, and not the current
+ * one). Return an issue to keep the header editor open with its message,
+ * such as a name another column has.
+ */
+export type HeaderChangeHandler = (
+  columnId: string,
+  header: string
+) => Issue | null | undefined
+
 /** Sheet state outside the data and the selection. */
 export type SheetState = {
   editing: EditState | null
   /** A short message for a status line, such as "Price is read-only". */
   notice: string | null
+  /** The open column menu, or null. */
+  columnMenu: ColumnMenuState | null
+  /** The header being renamed, or null. */
+  editingHeader: HeaderEditState | null
 }
 
 /** How much of the grid the viewport shows, for PageUp and PageDown. */
@@ -206,9 +240,46 @@ export type Sheet<Row extends RowData> = {
   cancelEdit(this: void): void
   undo(this: void): void
   redo(this: void): void
+
+  /**
+   * Opens a column's menu: `columnMenu` in the state, which the view draws
+   * at `anchor` (default: below the header). A right click on a header opens
+   * it (`useSheetPointer`), and so do the ContextMenu key, Shift+F10 and
+   * Alt+Down while whole columns are selected. Open editors commit first.
+   * Returns false when the column is not shown or an editor does not commit.
+   */
+  openColumnMenu(
+    this: void,
+    columnId: string,
+    anchor?: ColumnMenuAnchor
+  ): boolean
+  closeColumnMenu(this: void): void
+
+  /**
+   * Starts renaming a column in its header: `editingHeader` in the state,
+   * with the header as the draft. The view draws the editor in the header,
+   * and commits it on blur. Enter and Tab commit, Escape cancels, and the
+   * selection stays as it is. It closes the column menu, and commits an
+   * open cell editor first. Returns false when the column is not shown,
+   * that editor does not commit, or the sheet has no `onHeaderChange`.
+   */
+  editHeader(this: void, columnId: string): boolean
+  setHeaderDraft(this: void, draft: string): void
+  /**
+   * Hands the trimmed draft to `onHeaderChange` when it differs from the
+   * header, and closes the editor. Returns false and keeps it open when the
+   * draft is blank or `onHeaderChange` returns an issue.
+   */
+  commitHeader(this: void): boolean
+  cancelHeader(this: void): void
 }
 
-const NO_STATE: SheetState = { editing: null, notice: null }
+const NO_STATE: SheetState = {
+  editing: null,
+  notice: null,
+  columnMenu: null,
+  editingHeader: null,
+}
 const DEFAULT_VIEWPORT: Viewport = { pageRows: 20, pageColumns: 5 }
 
 const isEmpty = (v: unknown) =>
@@ -228,6 +299,8 @@ export type SheetSource<Row extends RowData> = {
   /** Sets the next view: the sheet's own, or the app's through its callback. */
   setView?: (view: SheetView) => void
   today?: string
+  /** Takes a header's new name; without it, headers cannot be renamed. */
+  onHeaderChange?: HeaderChangeHandler
 }
 
 const NO_VIEW: SheetView = {}
@@ -644,9 +717,16 @@ export class SheetController<Row extends RowData> implements Sheet<Row> {
     const active = this.getActiveRange()
     const columnId = active && this.#columnIdAt(active.anchor.columnIndex)
     const column = columnId ? this.getColumn(columnId) : undefined
+    const lastRow = this.getRows().length - 1
     return keyToCommand(event, {
       editing: this.#state.editing?.mode ?? null,
       activeEdit: column ? editHint(column) : null,
+      columnSelected:
+        active !== null &&
+        Math.min(active.anchor.rowIndex, active.focus.rowIndex) === 0 &&
+        Math.max(active.anchor.rowIndex, active.focus.rowIndex) === lastRow,
+      editingHeader: this.#state.editingHeader !== null,
+      columnMenu: this.#state.columnMenu !== null,
     })
   }
 
@@ -693,6 +773,20 @@ export class SheetController<Row extends RowData> implements Sheet<Row> {
       case "cancelCut":
         // Cut and paste arrive with the clipboard work; nothing is pending yet.
         return false
+      case "openColumnMenu": {
+        const active = this.getActiveRange()
+        if (!active) return false
+        return this.openColumnMenu(this.#columnIdAt(active.anchor.columnIndex))
+      }
+      case "closeColumnMenu":
+        if (!this.#state.columnMenu) return false
+        this.closeColumnMenu()
+        return true
+      case "commitHeader":
+        return this.commitHeader()
+      case "cancelHeader":
+        this.cancelHeader()
+        return true
       default:
         return this.#navigate(command, viewport)
     }
@@ -731,7 +825,7 @@ export class SheetController<Row extends RowData> implements Sheet<Row> {
 
   startEdit = (mode: EditMode = "edit", text?: string): boolean => {
     const cell = this.#activeCell()
-    if (!cell) return false
+    if (!cell || !this.commitHeader()) return false
     const { row, column } = cell
     if (isCellReadOnly(column, row.original)) {
       this.#notify(`${column.header} is read-only`)
@@ -806,6 +900,69 @@ export class SheetController<Row extends RowData> implements Sheet<Row> {
         focusRowId: to.anchorRowId,
         focusColumnId: to.anchorColumnId,
       })
+    return true
+  }
+
+  // Column menu and header editing -----------------------------------------
+
+  openColumnMenu = (
+    columnId: string,
+    anchor: ColumnMenuAnchor = { type: "header" }
+  ): boolean => {
+    if (this.columnIndexOf(columnId) < 0) return false
+    if (!this.commitEdit() || !this.commitHeader()) return false
+    this.#setState({ columnMenu: { columnId, anchor } })
+    return true
+  }
+
+  closeColumnMenu = () => {
+    if (this.#state.columnMenu) this.#setState({ columnMenu: null })
+  }
+
+  editHeader = (columnId: string): boolean => {
+    const column = this.getColumn(columnId)
+    if (!column || this.columnIndexOf(columnId) < 0) return false
+    if (!this.#source.onHeaderChange || !this.commitEdit()) return false
+    if (this.#state.editingHeader?.columnId === columnId) {
+      this.closeColumnMenu()
+      return true
+    }
+    if (!this.commitHeader()) return false
+    this.#setState({
+      columnMenu: null,
+      editingHeader: { columnId, draft: column.header, error: null },
+      notice: null,
+    })
+    return true
+  }
+
+  setHeaderDraft = (draft: string) => {
+    const editing = this.#state.editingHeader
+    if (!editing || editing.draft === draft) return
+    this.#setState({ editingHeader: { ...editing, draft, error: null } })
+  }
+
+  cancelHeader = () => {
+    if (this.#state.editingHeader) this.#setState({ editingHeader: null })
+  }
+
+  commitHeader = (): boolean => {
+    const editing = this.#state.editingHeader
+    if (!editing) return true
+    const column = this.getColumn(editing.columnId)
+    const header = editing.draft.trim()
+    if (!column || header === column.header) {
+      this.#setState({ editingHeader: null })
+      return true
+    }
+    const issue = header
+      ? this.#source.onHeaderChange?.(editing.columnId, header)
+      : { message: "A column needs a name" }
+    if (issue) {
+      this.#setState({ editingHeader: { ...editing, error: issue.message } })
+      return false
+    }
+    this.#setState({ editingHeader: null })
     return true
   }
 

@@ -414,6 +414,149 @@ describe("controlled data and selection", () => {
   })
 })
 
+describe("the column menu", () => {
+  it("opens from the keyboard on whole columns, below the header", () => {
+    const { key, sheet } = setup()
+    key("ArrowRight")
+    // On a cell the key is the browser's, for its own menu.
+    expect(key("ContextMenu").command).toBeNull()
+    expect(sheet().getState().columnMenu).toBeNull()
+    key(" ", { ctrlKey: true })
+    const { event } = key("ContextMenu")
+    expect(event.preventDefault).toHaveBeenCalled()
+    expect(sheet().getState().columnMenu).toEqual({
+      columnId: "price",
+      anchor: { type: "header" },
+    })
+    // The menu has the keys; Escape closes it and the selection stays.
+    expect(key("ArrowDown").command).toBeNull()
+    key("Escape")
+    expect(sheet().getState().columnMenu).toBeNull()
+    expect(sheet().getActiveRange()).toEqual({
+      anchor: at(0, 1),
+      focus: at(4, 1),
+    })
+    key("F10", { shiftKey: true })
+    expect(sheet().getState().columnMenu?.columnId).toBe("price")
+    inAct(() => sheet().closeColumnMenu())
+    key("ArrowDown", { altKey: true })
+    expect(sheet().getState().columnMenu?.columnId).toBe("price")
+  })
+
+  it("opens for a shown column at a point, after committing an editor", () => {
+    const { key, sheet, value } = setup({ defaultView: { hidden: ["done"] } })
+    const point = { type: "point", x: 40, y: 12 } as const
+    expect(sheet().openColumnMenu("done", point)).toBe(false)
+    expect(sheet().openColumnMenu("nope", point)).toBe(false)
+    key("x")
+    inAct(() => expect(sheet().openColumnMenu("price", point)).toBe(true))
+    expect(value("r0", "name")).toBe("x")
+    expect(sheet().getState()).toMatchObject({
+      editing: null,
+      columnMenu: { columnId: "price", anchor: point },
+    })
+    // An editor that does not commit keeps the menu shut.
+    inAct(() => sheet().closeColumnMenu())
+    key("ArrowRight")
+    key("y")
+    inAct(() => expect(sheet().openColumnMenu("name", point)).toBe(false))
+    expect(sheet().getState().columnMenu).toBeNull()
+  })
+})
+
+describe("renaming a header", () => {
+  function renaming(onHeaderChange = vi.fn()) {
+    let cols = columns
+    const r = setup({ onHeaderChange })
+    // The app renames the column and passes the columns back.
+    onHeaderChange.mockImplementation((id: string, header: string) => {
+      cols = cols.map((c) => (c.id === id ? { ...c, header } : c))
+      r.rerender({
+        columns: cols,
+        getRowId,
+        defaultData: make(5),
+        onHeaderChange,
+      })
+    })
+    return { ...r, onHeaderChange, cols: () => cols }
+  }
+
+  it("edits in the header: Enter commits, and the selection stays", () => {
+    const r = renaming()
+    r.key("ArrowRight")
+    r.key("ArrowDown")
+    inAct(() => r.sheet().openColumnMenu("price"))
+    inAct(() => expect(r.sheet().editHeader("price")).toBe(true))
+    expect(r.sheet().getState()).toMatchObject({
+      columnMenu: null,
+      editingHeader: { columnId: "price", draft: "Price", error: null },
+    })
+    // Typing is the editor's, not the grid's.
+    expect(r.key("a").command).toBeNull()
+    expect(r.sheet().getState().editing).toBeNull()
+    inAct(() => r.sheet().setHeaderDraft("  Unit price "))
+    r.key("Enter")
+    expect(r.onHeaderChange).toHaveBeenCalledWith("price", "Unit price")
+    expect(r.sheet().getState().editingHeader).toBeNull()
+    expect(r.sheet().getColumn("price")?.header).toBe("Unit price")
+    expect(r.active()).toEqual(one(1, 1))
+    expect(r.value("r1", "price")).toBe(10)
+  })
+
+  it("Escape cancels, and an unchanged name calls nothing", () => {
+    const r = renaming()
+    inAct(() => r.sheet().editHeader("name"))
+    inAct(() => r.sheet().setHeaderDraft("Title"))
+    r.key("Escape")
+    expect(r.sheet().getState().editingHeader).toBeNull()
+    inAct(() => r.sheet().editHeader("name"))
+    inAct(() => r.sheet().setHeaderDraft(" Name "))
+    r.key("Tab")
+    expect(r.sheet().getState().editingHeader).toBeNull()
+    expect(r.onHeaderChange).not.toHaveBeenCalled()
+  })
+
+  it("keeps the editor open on a blank name or an issue from the app", () => {
+    const onHeaderChange = vi.fn((_id: string, header: string) =>
+      header === "SKU" ? { message: "Another column is called SKU" } : null
+    )
+    const { key, sheet } = setup({ onHeaderChange })
+    inAct(() => sheet().editHeader("name"))
+    inAct(() => sheet().setHeaderDraft("   "))
+    key("Enter")
+    expect(sheet().getState().editingHeader).toMatchObject({
+      error: "A column needs a name",
+    })
+    inAct(() => sheet().setHeaderDraft("SKU"))
+    expect(sheet().getState().editingHeader?.error).toBeNull()
+    key("Enter")
+    expect(sheet().getState().editingHeader?.error).toBe(
+      "Another column is called SKU"
+    )
+    // Nothing else opens while the name does not commit.
+    inAct(() => expect(sheet().startEdit()).toBe(false))
+    inAct(() => expect(sheet().openColumnMenu("price")).toBe(false))
+    inAct(() => sheet().setHeaderDraft("Label"))
+    inAct(() => expect(sheet().startEdit()).toBe(true))
+    expect(onHeaderChange).toHaveBeenLastCalledWith("name", "Label")
+    expect(sheet().getState().editingHeader).toBeNull()
+  })
+
+  it("needs onHeaderChange and a shown column, and commits a cell first", () => {
+    const plain = setup()
+    inAct(() => expect(plain.sheet().editHeader("name")).toBe(false))
+    const r = setup({
+      onHeaderChange: vi.fn(),
+      defaultView: { hidden: ["done"] },
+    })
+    inAct(() => expect(r.sheet().editHeader("done")).toBe(false))
+    r.key("w")
+    inAct(() => expect(r.sheet().editHeader("price")).toBe(true))
+    expect(r.value("r0", "name")).toBe("w")
+    expect(r.sheet().getState().editing).toBeNull()
+  })
+})
+
 describe("one-cell commits", () => {
   it("rebuild only the changed TanStack row", () => {
     const { key, sheet } = setup({}, make(50))

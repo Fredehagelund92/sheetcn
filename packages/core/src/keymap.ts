@@ -40,6 +40,12 @@ export type SheetCommand =
   | { type: "redo" }
   /** Drops a cut that is waiting for a paste; nothing is cleared. */
   | { type: "cancelCut" }
+  /** Opens the column menu of the active cell's column, below its header. */
+  | { type: "openColumnMenu" }
+  | { type: "closeColumnMenu" }
+  /** Commits the name typed into a header. */
+  | { type: "commitHeader" }
+  | { type: "cancelHeader" }
 
 /** The fields of a keyboard event the map reads. A DOM `KeyboardEvent` fits. */
 export type KeyInput = {
@@ -59,6 +65,15 @@ export type KeyContext = {
   activeEdit?: EditHint | null
   /** A cut is waiting for a paste. Escape cancels it. */
   cutPending?: boolean
+  /**
+   * The active range is whole columns, as a click on a header selects: the
+   * keys that open a column menu apply.
+   */
+  columnSelected?: boolean
+  /** A header's name is being edited. */
+  editingHeader?: boolean
+  /** The column menu is open. It has the keys, except Escape. */
+  columnMenu?: boolean
 }
 
 const ARROWS: Record<string, Direction> = {
@@ -90,13 +105,29 @@ function isTyping(e: KeyInput): boolean {
  *
  * The conventions: Enter edits the active cell (and, while editing, commits
  * and moves down); Escape cancels an edit, then a pending cut, then collapses
- * the selection to the active cell.
+ * the selection to the active cell. On whole columns, the ContextMenu key,
+ * Shift+F10 and Alt+Down open the column menu. While a header's name is
+ * edited, Enter and Tab commit it and Escape cancels; while the column menu
+ * is open, only Escape is the sheet's, and closes it.
  */
 export function keyToCommand(
   e: KeyInput,
   context: KeyContext
 ): SheetCommand | null {
+  if (context.columnMenu) {
+    return e.key === "Escape" ? { type: "closeColumnMenu" } : null
+  }
+  if (context.editingHeader) return headerKey(e)
   return context.editing ? editingKey(e, context.editing) : gridKey(e, context)
+}
+
+function headerKey(e: KeyInput): SheetCommand | null {
+  if (e.isComposing || e.key === "Process") return null
+  if (e.key === "Escape") return { type: "cancelHeader" }
+  if ((e.key === "Enter" || e.key === "Tab") && !e.metaKey && !e.ctrlKey) {
+    return e.altKey ? null : { type: "commitHeader" }
+  }
+  return null
 }
 
 function editingKey(e: KeyInput, mode: EditMode): SheetCommand | null {
@@ -135,11 +166,19 @@ function gridKey(e: KeyInput, context: KeyContext): SheetCommand | null {
 
   const direction = ARROWS[e.key]
   if (direction) {
-    if (e.altKey) return null
+    if (e.altKey) {
+      const menu = direction === "down" && !mod && !extend
+      return menu && context.columnSelected ? { type: "openColumnMenu" } : null
+    }
     return { type: mod ? "jump" : "move", direction, extend }
   }
 
   switch (e.key) {
+    case "ContextMenu":
+      return context.columnSelected ? { type: "openColumnMenu" } : null
+    case "F10":
+      if (!e.shiftKey || mod || e.altKey || !context.columnSelected) return null
+      return { type: "openColumnMenu" }
     case "Tab":
       if (mod || e.altKey) return null
       return {
