@@ -39,7 +39,9 @@ const rows: Item[] = [
   { id: "c", name: "cherry", qty: 3, due: null, status: "review" },
   { id: "d", name: null, qty: 1, due: "2026-10-01", status: "open" },
   { id: "e", name: "banana", qty: 10, due: "2026-09-30", status: null },
-  { id: "f", name: "Äpfel", qty: 1, due: "2026-10-27", status: "shut" },
+  // An accent that sorts with its letter in every locale: "Ä" sorts after
+  // "Z" in Danish and Swedish, which would make the order depend on the host.
+  { id: "f", name: "Ápfel", qty: 1, due: "2026-10-27", status: "shut" },
 ]
 
 const model = (view: SheetView) =>
