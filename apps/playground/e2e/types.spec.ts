@@ -55,18 +55,43 @@ test("a boolean cell toggles with Space and Enter and ignores typing", async ({
   await expect(inStock).toHaveText(before ?? "")
 })
 
-test("a select cell takes an option's label", async ({ page }) => {
+test("a select cell picks from a list it searches", async ({ page }) => {
   const category = cell(page, 0, CATEGORY)
+  const list = grid(page).getByRole("listbox", { name: "Category" })
+  const highlighted = list.getByRole("option", { selected: true })
   await category.click()
   await page.keyboard.type("soft")
-  await page.keyboard.press("Enter")
-  await expect(grid(page).getByRole("alert")).toHaveText(
-    '"soft" is not one of the options'
-  )
-  await page.keyboard.press("Escape")
-  await page.keyboard.type("software")
+  await expect(list.getByRole("option")).toHaveText(["Software"])
+  await expect(highlighted).toHaveText("Software")
   await page.keyboard.press("Enter")
   await expect(category).toHaveText("Software")
+  await expect(list).toHaveCount(0)
+
+  // Text that matches nothing is refused, as before.
+  await page.keyboard.press("ArrowUp")
+  await page.keyboard.type("zzz")
+  await expect(list).toHaveText('No match for "zzz"')
+  await page.keyboard.press("Enter")
+  await expect(grid(page).getByRole("alert")).toHaveText(
+    '"zzz" is not one of the options'
+  )
+  await page.keyboard.press("Escape")
+
+  // Enter lists every option with the value highlighted; arrows move.
+  await page.keyboard.press("Enter")
+  await expect(list.getByRole("option")).toHaveCount(5)
+  await expect(highlighted).toHaveText("Software")
+  await page.keyboard.press("ArrowDown")
+  await expect(highlighted).toHaveText("Services")
+  await page.keyboard.press("Enter")
+  await expect(category).toHaveText("Services")
+
+  // A click on an option picks it.
+  await page.keyboard.press("ArrowUp")
+  await page.keyboard.press("Enter")
+  await list.getByRole("option", { name: "Furniture" }).click()
+  await expect(category).toHaveText("Furniture")
+  await expect(category).toBeFocused()
 })
 
 const PRICE_ROW = 0

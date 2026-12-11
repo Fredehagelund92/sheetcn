@@ -6,11 +6,19 @@ import type { CellValue, Issue, ParseResult } from "./types.js"
  * - "toggle": no editor. Space and Enter flip the value, which is a boolean;
  *   typed characters do nothing.
  * - "popup": typing or Enter opens the type's own editor, such as a list to
- *   pick from. The keys are the same as for "text"; the view draws it.
+ *   pick from. The keys are the same as for "text"; the view draws it. A
+ *   type that lists `choices` gets a searchable list: the draft is the
+ *   search, and Up and Down move through the choices.
  * - "none": the cell is not edited in place. Enter and typed characters do
  *   nothing; Delete still clears it.
  */
 export type EditHint = "text" | "toggle" | "popup" | "none"
+
+/** A value a list editor offers, with the words it shows. */
+export type CellChoice<V extends CellValue = CellValue> = {
+  value: V
+  label: string
+}
 
 /** Where a type is listed in a type picker. */
 export type TypeGroup = "text" | "number" | "date" | "choice" | "link" | "other"
@@ -94,6 +102,13 @@ export type ColumnTypeDef<
   filters?: readonly FilterOp<V, P>[]
   /** Default: "text". */
   edit?: EditHint
+  /**
+   * The values a cell can take, in the order a list editor shows them, for
+   * a type edited by picking (`edit: "popup"`), such as a select's options.
+   * Labels should read back through `parse`. Called when an editor opens;
+   * keep a long list in what `prepare` builds.
+   */
+  choices?(this: void, prepared: P): readonly CellChoice<V>[]
   /** Where the value sits in its cell. Default: "start". */
   align?: "start" | "end"
 }

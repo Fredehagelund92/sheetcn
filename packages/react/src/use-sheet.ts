@@ -23,7 +23,11 @@ import {
 import { useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react"
 
 import { createSheetFeatures, type SheetFeatures } from "./features.js"
-import { SheetController, type Sheet } from "./sheet.js"
+import {
+  SheetController,
+  type HeaderChangeHandler,
+  type Sheet,
+} from "./sheet.js"
 import { ViewHolder } from "./view-row-model.js"
 
 export type UseSheetOptions<Row extends RowData> = {
@@ -80,6 +84,13 @@ export type UseSheetOptions<Row extends RowData> = {
    * 7 days". Default: the local date when the view was last set.
    */
   today?: string
+  /**
+   * Takes a header's new name from the header editor (`sheet.editHeader`).
+   * The columns are the app's, so the app renames the column and passes the
+   * columns back. Return an issue to keep the editor open with its message.
+   * Without it, headers cannot be renamed.
+   */
+  onHeaderChange?: HeaderChangeHandler
 }
 
 const NO_VIEW: SheetView = {}
@@ -233,6 +244,9 @@ export function useSheet<Row extends RowData>(
     viewModel,
     setView: latest.setView,
     ...(options.today === undefined ? {} : { today: options.today }),
+    ...(options.onHeaderChange
+      ? { onHeaderChange: latest.onHeaderChange }
+      : {}),
   }
   const [sheet] = useState(() => new SheetController<Row>(source))
   sheet.update(source)
@@ -283,6 +297,9 @@ class Latest<Row extends RowData> {
   }
 
   onChange = (change: Change<Row>) => this.#options.onChange?.(change)
+
+  onHeaderChange = (columnId: string, header: string) =>
+    this.#options.onHeaderChange?.(columnId, header)
 
   onCellSelectionChange = (updater: Updater<CellSelectionState>) => {
     const table = this.#sheet?.table

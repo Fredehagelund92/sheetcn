@@ -15,6 +15,7 @@ export type {
 export {
   defineColumnType,
   type AnyColumnTypeDef,
+  type CellChoice,
   type CellTest,
   type ColumnTypeDef,
   type EditHint,
@@ -141,6 +142,9 @@ export {
   parseNumber,
   parseSelect,
 } from "./values.js"
+export { choiceIndex, editorChoices, hasChoiceList } from "./choices.js"
+export { retype, type RetypedValue } from "./retype.js"
+export { typePickerGroups, type TypePickerGroup } from "./type-picker.js"
 export { applyChange, invertChange, type ChangeContext } from "./change.js"
 export { patchedRows } from "./patch-record.js"
 export {

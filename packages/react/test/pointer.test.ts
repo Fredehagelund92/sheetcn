@@ -8,6 +8,7 @@ import {
   useSheet,
   useSheetPointer,
   type PointerTarget,
+  type UseSheetOptions,
 } from "../src/index.js"
 import { inAct, renderHook } from "./render.js"
 
@@ -95,8 +96,9 @@ describe("targetOfElement", () => {
   })
 })
 
-// A grid of 10 by 3 cells, each 10 by 10 pixels, at the viewport origin.
-function setup() {
+// A grid of 10 by 3 cells, each 10 by 10 pixels, at the viewport origin,
+// with the column headers above it (y below 0).
+function setup(options: Partial<UseSheetOptions<Item>> = {}) {
   const scroller = document.createElement("div")
   Object.defineProperties(scroller, {
     clientWidth: { value: 30 },
@@ -106,13 +108,16 @@ function setup() {
   scroller.scrollBy = vi.fn()
   scroller.tabIndex = -1
   document.body.replaceChildren(scroller)
-  const hitTest = (x: number, y: number) =>
-    cell(Math.floor(y / 10), Math.floor(x / 10))
+  const hitTest = (x: number, y: number): PointerTarget =>
+    y < 0
+      ? { type: "columnHeader", columnIndex: Math.floor(x / 10) }
+      : cell(Math.floor(y / 10), Math.floor(x / 10))
   const r = renderHook(() => {
     const sheet = useSheet({
       columns,
       getRowId: (row: Item) => row.id,
       defaultData: rows,
+      ...options,
     })
     return { sheet, ...useSheetPointer(sheet, { hitTest }) }
   }, undefined)
@@ -159,9 +164,26 @@ function setup() {
     )
     return preventDefault
   }
+  const contextMenu = (
+    x: number,
+    y: number,
+    target: EventTarget = scroller
+  ) => {
+    const preventDefault = vi.fn()
+    inAct(() =>
+      r.result.current.onContextMenu({
+        target,
+        currentTarget: scroller,
+        clientX: x,
+        clientY: y,
+        preventDefault,
+      })
+    )
+    return preventDefault
+  }
   const active = () => r.result.current.sheet.getActiveRange()
   const ranges = () => r.result.current.sheet.getSelection()
-  return { ...r, down, fire, mouseDown, active, ranges, scroller }
+  return { ...r, down, fire, mouseDown, contextMenu, active, ranges, scroller }
 }
 
 describe("useSheetPointer", () => {
@@ -267,6 +289,72 @@ describe("useSheetPointer", () => {
     p.down(25, 55)
     expect(sheet.store.getValue("r0", "a")).toBe(42)
     expect(p.active()).toEqual({ anchor: at(5, 2), focus: at(5, 2) })
+  })
+
+  it("commits a header being renamed before a press selects", () => {
+    const onHeaderChange = vi.fn((_id: string, header: string) =>
+      header === "a" ? null : { message: "Taken" }
+    )
+    const p = setup({ onHeaderChange })
+    const { sheet } = p.result.current
+    inAct(() => sheet.editHeader("b"))
+    inAct(() => sheet.setHeaderDraft("c"))
+    p.down(25, 55)
+    expect(sheet.getState().editingHeader?.error).toBe("Taken")
+    expect(p.active()).toEqual({ anchor: at(0, 0), focus: at(0, 0) })
+    inAct(() => sheet.setHeaderDraft("a"))
+    p.down(25, 55)
+    expect(sheet.getState().editingHeader).toBeNull()
+    expect(onHeaderChange).toHaveBeenLastCalledWith("b", "a")
+    expect(p.active()).toEqual({ anchor: at(5, 2), focus: at(5, 2) })
+  })
+
+  it("opens the column menu on a right click on a header, selecting the column", () => {
+    const p = setup()
+    const { sheet } = p.result.current
+    expect(p.contextMenu(15, -5)).toHaveBeenCalled()
+    expect(sheet.getState().columnMenu).toEqual({
+      columnId: "b",
+      anchor: { type: "point", x: 15, y: -5 },
+    })
+    expect(p.active()).toEqual({ anchor: at(0, 1), focus: at(9, 1) })
+    inAct(() => sheet.closeColumnMenu())
+
+    // Inside whole columns already selected, the selection stays.
+    inAct(() => sheet.select({ anchor: at(0, 0), focus: at(9, 2) }))
+    p.contextMenu(25, -5)
+    expect(sheet.getState().columnMenu?.columnId).toBe("c")
+    expect(p.active()).toEqual({ anchor: at(0, 0), focus: at(9, 2) })
+  })
+
+  it("leaves a right click on a cell to the browser, unless a key opened the menu", () => {
+    const p = setup()
+    const { sheet } = p.result.current
+    expect(p.contextMenu(15, 25)).not.toHaveBeenCalled()
+    expect(sheet.getState().columnMenu).toBeNull()
+    expect(p.active()).toEqual({ anchor: at(0, 0), focus: at(0, 0) })
+    // The ContextMenu key fires this event too, at the focused cell.
+    inAct(() => sheet.openColumnMenu("a"))
+    expect(p.contextMenu(5, 5)).toHaveBeenCalled()
+    expect(sheet.getState().columnMenu?.anchor).toEqual({ type: "header" })
+  })
+
+  it("commits an open editor before opening the menu, and stays shut when it does not commit", () => {
+    const p = setup()
+    const { sheet } = p.result.current
+    inAct(() => sheet.startEdit("replace", "oops"))
+    p.contextMenu(15, -5)
+    expect(sheet.getState().columnMenu).toBeNull()
+    expect(sheet.getState().editing?.error).toBe('"oops" is not a number')
+    inAct(() => sheet.setDraft("3"))
+    p.contextMenu(15, -5)
+    expect(sheet.store.getValue("r0", "a")).toBe(3)
+    expect(sheet.getState().columnMenu?.columnId).toBe("b")
+    // A right click inside the editor is the editor's.
+    const input = document.createElement("input")
+    inAct(() => sheet.closeColumnMenu())
+    expect(p.contextMenu(15, -5, input)).not.toHaveBeenCalled()
+    expect(sheet.getState().columnMenu).toBeNull()
   })
 
   it("never reads the selected cells or uses TanStack's mouse handlers", () => {

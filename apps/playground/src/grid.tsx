@@ -2,6 +2,7 @@ import {
   cellEdges,
   formatCell,
   getCellValue,
+  hasChoiceList,
   isCellReadOnly,
   rectsContain,
   resolveColumnType,
@@ -25,6 +26,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   type KeyboardEvent,
@@ -634,6 +636,10 @@ function Editor({
     input.focus({ preventScroll: true })
     input.setSelectionRange(input.value.length, input.value.length)
   }, [])
+  const listId = useId()
+  const list = hasChoiceList(column)
+  const row = sheet.store.getRow(editing.rowId)
+  const current = row ? formatCell(column, getCellValue(column, row)) : ""
   const props = {
     ref: inputRef,
     "aria-label": `Edit ${column.header}`,
@@ -644,7 +650,32 @@ function Editor({
   }
   return (
     <>
-      {column.type === "longtext" ? (
+      {list ? (
+        <>
+          <input
+            {...props}
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-autocomplete="list"
+            aria-activedescendant={
+              editing.choice < 0 ? undefined : `${listId}-${editing.choice}`
+            }
+            // The value stays in sight while the search is empty.
+            placeholder={current || "Search"}
+            className={cx("editor", editing.error && "invalid")}
+            onChange={(e) => sheet.setDraft(e.target.value)}
+          />
+          {!editing.error && (
+            <ChoiceList
+              sheet={sheet}
+              id={listId}
+              label={column.header}
+              editing={editing}
+            />
+          )}
+        </>
+      ) : column.type === "longtext" ? (
         <textarea
           {...props}
           className={cx("editor", "multiline", editing.error && "invalid")}
@@ -671,6 +702,68 @@ function Editor({
         </span>
       )}
     </>
+  )
+}
+
+/**
+ * A list editor's choices, under its cell: the draft searches them, Up and
+ * Down (through the grid's keys) move the highlight, and Enter or a click
+ * picks one.
+ */
+function ChoiceList({
+  sheet,
+  id,
+  label,
+  editing,
+}: {
+  sheet: AnySheet
+  id: string
+  label: string
+  editing: EditState
+}) {
+  const choices = sheet.getEditChoices()
+  const listRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    listRef.current
+      ?.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView({ block: "nearest" })
+  }, [editing.choice, choices])
+  return (
+    <div
+      ref={listRef}
+      role="listbox"
+      id={id}
+      aria-label={label}
+      className="choices"
+      // A press here picks; it must not reach the grid or blur the editor.
+      onPointerDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => {
+        e.stopPropagation()
+        e.preventDefault()
+      }}
+    >
+      {choices.map((c, i) => (
+        <div
+          key={String(c.value)}
+          id={`${id}-${i}`}
+          role="option"
+          aria-selected={i === editing.choice}
+          className={cx("choice", i === editing.choice && "on")}
+          onPointerEnter={() => sheet.setEditChoice(i)}
+          onClick={() => {
+            sheet.setEditChoice(i)
+            sheet.commitEdit()
+          }}
+        >
+          {c.label}
+        </div>
+      ))}
+      {!choices.length && (
+        <div className="choice dim">
+          No match for &quot;{editing.draft}&quot;
+        </div>
+      )}
+    </div>
   )
 }
 

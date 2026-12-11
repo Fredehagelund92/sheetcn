@@ -258,3 +258,83 @@ describe("Escape and a pending cut", () => {
     })
   })
 })
+
+describe("the column menu", () => {
+  const columns: KeyContext = { editing: null, columnSelected: true }
+  it("opens on whole columns with ContextMenu, Shift+F10 and Alt+Down", () => {
+    for (const k of ["ContextMenu", "Shift+F10", "Alt+ArrowDown"]) {
+      expect(cmd(k, columns)).toEqual({ type: "openColumnMenu" })
+    }
+  })
+
+  it("stays shut on a cell, and for other F10 and Alt+arrow keys", () => {
+    for (const k of ["ContextMenu", "Shift+F10", "Alt+ArrowDown"]) {
+      expect(cmd(k)).toBeNull()
+    }
+    for (const k of [
+      "F10",
+      "Mod+Shift+F10",
+      "Alt+ArrowUp",
+      "Shift+Alt+ArrowDown",
+    ]) {
+      expect(cmd(k, columns)).toBeNull()
+    }
+    // The keys do not open it from an editor.
+    expect(cmd("ContextMenu", { ...columns, editing: "edit" })).toBeNull()
+  })
+
+  it("has the keys while open, except Escape, which closes it", () => {
+    const open: KeyContext = { editing: null, columnMenu: true }
+    expect(cmd("Escape", open)).toEqual({ type: "closeColumnMenu" })
+    for (const k of ["ArrowDown", "Enter", "a", "Delete", "Mod+z"]) {
+      expect(cmd(k, open)).toBeNull()
+    }
+  })
+})
+
+describe("renaming a header", () => {
+  const header: KeyContext = { editing: null, editingHeader: true }
+  it("commits with Enter or Tab and cancels with Escape", () => {
+    expect(cmd("Enter", header)).toEqual({ type: "commitHeader" })
+    expect(cmd("Tab", header)).toEqual({ type: "commitHeader" })
+    expect(cmd("Shift+Tab", header)).toEqual({ type: "commitHeader" })
+    expect(cmd("Escape", header)).toEqual({ type: "cancelHeader" })
+  })
+
+  it("leaves typing, the caret and shortcuts to the editor", () => {
+    for (const k of ["a", "ArrowLeft", "Home", "Delete", "Mod+a", "Mod+z"]) {
+      expect(cmd(k, header)).toBeNull()
+    }
+    expect(cmd("Alt+Enter", header)).toBeNull()
+    expect(
+      keyToCommand(press("Enter", { isComposing: true }), header)
+    ).toBeNull()
+  })
+})
+
+describe("a list editor", () => {
+  const list: KeyContext = { editing: "edit", choiceList: true }
+  it("moves through its choices with Up and Down", () => {
+    expect(cmd("ArrowDown", list)).toEqual({
+      type: "moveChoice",
+      direction: "down",
+    })
+    expect(cmd("ArrowUp", { ...list, editing: "replace" })).toEqual({
+      type: "moveChoice",
+      direction: "up",
+    })
+  })
+
+  it("keeps the other editing keys", () => {
+    expect(cmd("Enter", list)).toEqual({ type: "commitEdit", move: "down" })
+    expect(cmd("Escape", list)).toEqual({ type: "cancelEdit" })
+    expect(cmd("ArrowLeft", list)).toBeNull()
+    expect(cmd("ArrowRight", { ...list, editing: "replace" })).toEqual({
+      type: "commitEdit",
+      move: "right",
+    })
+    for (const k of ["Shift+ArrowDown", "Alt+ArrowDown", "Mod+ArrowUp"]) {
+      expect(cmd(k, list)).toBeNull()
+    }
+  })
+})

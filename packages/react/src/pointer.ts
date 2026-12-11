@@ -77,6 +77,12 @@ export type MouseEventLike = {
   preventDefault(): void
 }
 
+/** The fields of a DOM mouse event `onContextMenu` reads. */
+export type ContextMenuEventLike = MouseEventLike & {
+  clientX: number
+  clientY: number
+}
+
 // Presses inside these belong to the control (an open editor, say).
 const CONTROLS = "input, textarea, select, [contenteditable]"
 const inControl = (target: EventTarget | null) =>
@@ -168,10 +174,16 @@ export function rangeForTargets(
  * - Touch: a tap selects; a drag scrolls the grid as usual.
  * - Row headers, column headers and the corner select whole rows, columns or
  *   everything, and drag across headers.
- * A press commits an open editor first and does nothing if the draft does
- * not parse; a press inside a form control (the editor) is left to it.
+ * A press commits an open editor (a cell's or a header's) first and does
+ * nothing if it does not commit; a press inside a form control (the editor)
+ * is left to it.
  *
- * Bind both handlers to the grid's scroll element: `onMouseDown` keeps DOM
+ * A right click on a column header opens its column menu at the pointer
+ * (`sheet.openColumnMenu`) in place of the browser's, selecting the column
+ * first unless it is already selected whole. A right click elsewhere is left
+ * to the browser, or to the app's own menu.
+ *
+ * Bind the handlers to the grid's scroll element: `onMouseDown` keeps DOM
  * focus on the active cell (see `focusActiveCell`).
  */
 export function useSheetPointer<Row extends RowData>(
@@ -224,7 +236,7 @@ export function useSheetPointer<Row extends RowData>(
           if (Math.hypot(e.clientX - startX, e.clientY - startY) > TAP_SLOP) {
             return
           }
-          if (sheet.commitEdit()) apply(target, mode)
+          if (sheet.commitEdit() && sheet.commitHeader()) apply(target, mode)
         }
         const stop = () => {
           window.removeEventListener("pointerup", end)
@@ -237,7 +249,7 @@ export function useSheetPointer<Row extends RowData>(
         return
       }
 
-      if (!sheet.commitEdit()) return
+      if (!sheet.commitEdit() || !sheet.commitHeader()) return
       apply(target, mode)
 
       let pointer = { x: event.clientX, y: event.clientY }
@@ -341,5 +353,46 @@ export function useSheetPointer<Row extends RowData>(
     [sheet]
   )
 
-  return { onPointerDown, onMouseDown }
+  const onContextMenu = useCallback(
+    (event: ContextMenuEventLike) => {
+      if (inControl(event.target)) return
+      const { hitTest = domHitTest } = optionsRef.current
+      const target = hitTest(event.clientX, event.clientY)
+      if (target?.type !== "columnHeader") {
+        // The ContextMenu key and Shift+F10 also fire this event, after the
+        // key opened the column menu; the browser's must not open over it.
+        if (sheet.getState().columnMenu) event.preventDefault()
+        return
+      }
+      event.preventDefault()
+      const columnId = sheet.getColumnIds()[target.columnIndex]
+      if (columnId === undefined) return
+      if (!sheet.commitEdit() || !sheet.commitHeader()) return
+      const size = {
+        rowCount: sheet.getRows().length,
+        columnCount: sheet.getColumnIds().length,
+      }
+      const c = target.columnIndex
+      const whole = sheet
+        .getSelectionRects()
+        .some(
+          (r) =>
+            r.minColumnIndex <= c &&
+            c <= r.maxColumnIndex &&
+            r.minRowIndex === 0 &&
+            r.maxRowIndex === size.rowCount - 1
+        )
+      if (!whole && size.rowCount) {
+        sheet.select(rangeForTargets(target, target, size))
+      }
+      sheet.openColumnMenu(columnId, {
+        type: "point",
+        x: event.clientX,
+        y: event.clientY,
+      })
+    },
+    [sheet]
+  )
+
+  return { onPointerDown, onMouseDown, onContextMenu }
 }
