@@ -557,6 +557,116 @@ describe("renaming a header", () => {
   })
 })
 
+describe("a list editor", () => {
+  type Task = { id: string; status: string | null; title: string | null }
+  const taskColumns = defineColumns<Task>((c) => [
+    c.text("title"),
+    c.select("status", {
+      options: [
+        { value: "todo", label: "To do" },
+        { value: "doing", label: "Doing" },
+        { value: "done", label: "Done" },
+      ],
+    }),
+  ])
+  function tasks() {
+    const r = renderHook((o: UseSheetOptions<Task>) => useSheet<Task>(o), {
+      columns: taskColumns,
+      getRowId: (t: Task) => t.id,
+      defaultData: [
+        { id: "a", status: "doing", title: "A" },
+        { id: "b", status: null, title: "B" },
+      ],
+    })
+    const sheet = () => r.result.current
+    const key = (k: string, mods: Partial<KeyInput> = {}) => {
+      let command = null as ReturnType<Sheet<Task>["handleKeyDown"]>
+      inAct(() => {
+        command = sheet().handleKeyDown(press(k, mods), viewport)
+      })
+      return command
+    }
+    const editing = () => sheet().getState().editing
+    const labels = () =>
+      sheet()
+        .getEditChoices()
+        .map((c) => c.label)
+    const value = (id: string) => sheet().store.getValue(id, "status")
+    return { sheet, key, editing, labels, value }
+  }
+
+  it("opens on Enter with every choice and the value highlighted", () => {
+    const t = tasks()
+    t.key("ArrowRight")
+    expect(t.sheet().getEditChoices()).toEqual([])
+    t.key("Enter")
+    expect(t.editing()).toMatchObject({ draft: "", choice: 1 })
+    expect(t.labels()).toEqual(["To do", "Doing", "Done"])
+    t.key("ArrowDown")
+    t.key("ArrowDown")
+    expect(t.editing()?.choice).toBe(2)
+    t.key("Enter")
+    expect(t.value("a")).toBe("done")
+    // On an empty cell nothing is highlighted, and Enter keeps it empty.
+    t.key("Enter")
+    expect(t.editing()).toMatchObject({ rowId: "b", choice: -1 })
+    t.key("ArrowUp")
+    expect(t.editing()?.choice).toBe(0)
+    t.key("Escape")
+    expect(t.value("b")).toBeNull()
+  })
+
+  it("searches as it is typed, and picks the first match", () => {
+    const t = tasks()
+    t.key("ArrowRight")
+    t.key("d")
+    expect(t.editing()).toMatchObject({
+      mode: "replace",
+      draft: "d",
+      choice: 0,
+    })
+    expect(t.labels()).toEqual(["Doing", "Done", "To do"])
+    inAct(() => t.sheet().setDraft("don"))
+    expect(t.labels()).toEqual(["Done"])
+    t.key("Tab")
+    expect(t.value("a")).toBe("done")
+    expect(t.sheet().getActiveRange()?.anchor).toEqual(at(0, 1))
+  })
+
+  it("commits the draft when nothing is highlighted", () => {
+    const t = tasks()
+    t.key("ArrowRight")
+    t.key("x")
+    expect(t.editing()).toMatchObject({ choice: -1 })
+    expect(t.labels()).toEqual([])
+    t.key("ArrowDown")
+    t.key("Enter")
+    expect(t.editing()?.error).toBe('"x" is not one of the options')
+    // A cleared search clears the cell.
+    inAct(() => t.sheet().setDraft(""))
+    expect(t.editing()?.choice).toBe(-1)
+    t.key("Enter")
+    expect(t.value("a")).toBeNull()
+  })
+
+  it("highlights a choice by position, within the list", () => {
+    const t = tasks()
+    t.key("ArrowRight")
+    t.key("Enter")
+    inAct(() => t.sheet().setEditChoice(0))
+    expect(t.editing()?.choice).toBe(0)
+    inAct(() => t.sheet().setEditChoice(9))
+    expect(t.editing()?.choice).toBe(2)
+    inAct(() => t.sheet().commitEdit())
+    expect(t.value("a")).toBe("done")
+    // Other editors have no choices.
+    t.key("ArrowLeft")
+    t.key("Enter")
+    expect(t.editing()).toMatchObject({ draft: "A", choice: -1 })
+    expect(t.key("ArrowDown")).toBeNull()
+  })
+})
+
 describe("one-cell commits", () => {
   it("rebuild only the changed TanStack row", () => {
     const { key, sheet } = setup({}, make(50))

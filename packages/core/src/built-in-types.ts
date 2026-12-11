@@ -183,6 +183,7 @@ export const selectType = defineColumnType<
     emptyFilter(),
   ],
   edit: "popup",
+  choices: (p) => p.options,
 })
 
 /**

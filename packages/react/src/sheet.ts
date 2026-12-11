@@ -1,8 +1,11 @@
 import {
+  choiceIndex,
   countRows,
+  editorChoices,
   fillColumnWidths,
   formatCell,
   getCellValue,
+  hasChoiceList,
   isCellReadOnly,
   keyToCommand,
   navigate,
@@ -11,6 +14,7 @@ import {
   resolveColumnType,
   sampleRowIndexes,
   type ActiveRange,
+  type CellChoice,
   type CellIndex,
   type CellRange,
   type CellRect,
@@ -39,10 +43,15 @@ export type EditState = {
   rowId: string
   columnId: string
   mode: EditMode
-  /** The editor's text. */
+  /** The editor's text. In a list editor, the search. */
   draft: string
   /** Why the draft did not parse on the last commit, or null. */
   error: string | null
+  /**
+   * In a list editor (see `hasChoiceList`), the highlighted choice: its
+   * position in `getEditChoices()`, or -1 for none. -1 in other editors.
+   */
+  choice: number
 }
 
 /** The header whose name is being edited. */
@@ -229,12 +238,26 @@ export type Sheet<Row extends RowData> = {
     viewport: Viewport
   ): SheetCommand | null
 
-  /** Opens the editor on the active cell. Returns false when it cannot. */
+  /**
+   * Opens the editor on the active cell. Returns false when it cannot. On a
+   * cell edited by picking from a list (`hasChoiceList`), the draft is a
+   * search: it starts empty with the cell's value highlighted, or with the
+   * typed text and the first match highlighted.
+   */
   startEdit(this: void, mode?: EditMode, text?: string): boolean
+  /** Sets the editor's text; in a list editor, the first match is highlighted. */
   setDraft(this: void, draft: string): void
   /**
-   * Parses the draft and commits it, then moves the active cell. Returns
-   * false and keeps the editor open when the draft does not parse.
+   * The choices the open list editor shows for its search (`editorChoices`),
+   * or none when no list editor is open.
+   */
+  getEditChoices(this: void): readonly CellChoice[]
+  /** Highlights a choice of the list editor, by its position. */
+  setEditChoice(this: void, index: number): void
+  /**
+   * Commits the editor, then moves the active cell. A list editor commits
+   * its highlighted choice, or the parsed draft when none is highlighted.
+   * Returns false and keeps the editor open when the draft does not parse.
    */
   commitEdit(this: void, move?: Direction | null): boolean
   cancelEdit(this: void): void
@@ -335,6 +358,12 @@ export class SheetController<Row extends RowData> implements Sheet<Row> {
    * `keepActiveCell` can put it back at that place among the rows shown.
    */
   #lastActive: CellIndex | null = null
+  /** The last search of a list editor, and the choices it matched. */
+  #choices: {
+    column: Column<Row>
+    draft: string
+    choices: readonly CellChoice[]
+  } | null = null
 
   constructor(source: SheetSource<Row>) {
     this.#source = source
@@ -718,9 +747,12 @@ export class SheetController<Row extends RowData> implements Sheet<Row> {
     const columnId = active && this.#columnIdAt(active.anchor.columnIndex)
     const column = columnId ? this.getColumn(columnId) : undefined
     const lastRow = this.getRows().length - 1
+    const editing = this.#state.editing
+    const editColumn = editing && this.getColumn(editing.columnId)
     return keyToCommand(event, {
-      editing: this.#state.editing?.mode ?? null,
+      editing: editing?.mode ?? null,
       activeEdit: column ? editHint(column) : null,
+      choiceList: editColumn ? hasChoiceList(editColumn) : false,
       columnSelected:
         active !== null &&
         Math.min(active.anchor.rowIndex, active.focus.rowIndex) === 0 &&
@@ -751,6 +783,16 @@ export class SheetController<Row extends RowData> implements Sheet<Row> {
         const editing = this.#state.editing
         if (!editing) return false
         this.#setState({ editing: { ...editing, mode: command.mode } })
+        return true
+      }
+      case "moveChoice": {
+        const editing = this.#state.editing
+        const count = this.getEditChoices().length
+        if (!editing || !count) return false
+        const step = command.direction === "down" ? 1 : -1
+        this.setEditChoice(
+          editing.choice < 0 ? 0 : Math.min(count - 1, editing.choice + step)
+        )
         return true
       }
       case "commitEdit":
@@ -834,7 +876,16 @@ export class SheetController<Row extends RowData> implements Sheet<Row> {
     const edit = editHint(column)
     if (edit === "toggle") return this.#toggle()
     if (edit === "none") return false
-    const draft = text ?? formatCell(column, getCellValue(column, row.original))
+    const value = getCellValue(column, row.original)
+    let draft = text ?? formatCell(column, value)
+    let choice = -1
+    if (hasChoiceList(column)) {
+      draft = text ?? ""
+      choice =
+        text === undefined
+          ? choiceIndex(column, value)
+          : this.#firstChoice(column, draft)
+    }
     this.#setState({
       editing: {
         rowId: row.id,
@@ -842,6 +893,7 @@ export class SheetController<Row extends RowData> implements Sheet<Row> {
         mode,
         draft,
         error: null,
+        choice,
       },
       notice: null,
     })
@@ -851,7 +903,41 @@ export class SheetController<Row extends RowData> implements Sheet<Row> {
   setDraft = (draft: string) => {
     const editing = this.#state.editing
     if (!editing || editing.draft === draft) return
-    this.#setState({ editing: { ...editing, draft, error: null } })
+    const column = this.getColumn(editing.columnId)
+    const choice =
+      column && hasChoiceList(column) ? this.#firstChoice(column, draft) : -1
+    this.#setState({ editing: { ...editing, draft, error: null, choice } })
+  }
+
+  /** The highlight for a search: the first match, or none for no search. */
+  #firstChoice(column: Column<Row>, draft: string): number {
+    if (draft.trim() === "") return -1
+    return this.#choicesFor(column, draft).length ? 0 : -1
+  }
+
+  #choicesFor(column: Column<Row>, draft: string): readonly CellChoice[] {
+    const last = this.#choices
+    if (last?.column === column && last.draft === draft) return last.choices
+    const choices = editorChoices(column, draft)
+    this.#choices = { column, draft, choices }
+    return choices
+  }
+
+  getEditChoices = (): readonly CellChoice[] => {
+    const editing = this.#state.editing
+    const column = editing && this.getColumn(editing.columnId)
+    if (!column || !hasChoiceList(column)) return []
+    return this.#choicesFor(column, editing.draft)
+  }
+
+  setEditChoice = (index: number) => {
+    const editing = this.#state.editing
+    const count = this.getEditChoices().length
+    if (!editing || !count) return
+    const choice = Math.max(-1, Math.min(count - 1, Math.trunc(index)))
+    if (choice !== editing.choice) {
+      this.#setState({ editing: { ...editing, choice, error: null } })
+    }
   }
 
   cancelEdit = () => {
@@ -871,7 +957,10 @@ export class SheetController<Row extends RowData> implements Sheet<Row> {
       this.#setState({ editing: null })
       return true
     }
-    const parsed = parseCell(column, editing.draft)
+    const picked = this.getEditChoices()[editing.choice]
+    const parsed = picked
+      ? { ok: true as const, value: picked.value }
+      : parseCell(column, editing.draft)
     if (!parsed.ok) {
       this.#setState({ editing: { ...editing, error: parsed.error } })
       return false

@@ -27,6 +27,8 @@ export type SheetCommand =
       composing?: boolean
     }
   | { type: "setEditMode"; mode: EditMode }
+  /** Moves the highlight of a list editor up or down its choices. */
+  | { type: "moveChoice"; direction: "up" | "down" }
   /** Commits the editor, then moves the active cell one step (or stays). */
   | { type: "commitEdit"; move: Direction | null }
   | { type: "cancelEdit" }
@@ -65,6 +67,11 @@ export type KeyContext = {
   activeEdit?: EditHint | null
   /** A cut is waiting for a paste. Escape cancels it. */
   cutPending?: boolean
+  /**
+   * The open editor is a list to pick from (see `hasChoiceList`): Up and
+   * Down move through its choices.
+   */
+  choiceList?: boolean
   /**
    * The active range is whole columns, as a click on a header selects: the
    * keys that open a column menu apply.
@@ -118,7 +125,17 @@ export function keyToCommand(
     return e.key === "Escape" ? { type: "closeColumnMenu" } : null
   }
   if (context.editingHeader) return headerKey(e)
-  return context.editing ? editingKey(e, context.editing) : gridKey(e, context)
+  if (!context.editing) return gridKey(e, context)
+  if (context.choiceList && !e.altKey && !e.metaKey && !e.ctrlKey) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (e.shiftKey || e.isComposing) return null
+      return {
+        type: "moveChoice",
+        direction: e.key === "ArrowDown" ? "down" : "up",
+      }
+    }
+  }
+  return editingKey(e, context.editing)
 }
 
 function headerKey(e: KeyInput): SheetCommand | null {

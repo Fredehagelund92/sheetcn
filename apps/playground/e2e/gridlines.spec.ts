@@ -152,7 +152,8 @@ test("gridlines move no column, in fill, while selecting and editing", async ({
   // The editor sits inside the cell's lines, so they still show.
   await page.getByRole("button", { name: "Both", exact: true }).click()
   await cell(page, 5, 2).dblclick()
-  const editor = page.getByRole("textbox", { name: /^Edit / })
+  // Column 2 is a select, edited by a search box over its list.
+  const editor = page.getByRole("combobox", { name: /^Edit / })
   await expect(editor).toBeFocused()
   const [box, editorBox] = await Promise.all([
     cell(page, 5, 2).boundingBox(),

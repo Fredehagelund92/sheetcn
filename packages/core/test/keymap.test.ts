@@ -311,3 +311,30 @@ describe("renaming a header", () => {
     ).toBeNull()
   })
 })
+
+describe("a list editor", () => {
+  const list: KeyContext = { editing: "edit", choiceList: true }
+  it("moves through its choices with Up and Down", () => {
+    expect(cmd("ArrowDown", list)).toEqual({
+      type: "moveChoice",
+      direction: "down",
+    })
+    expect(cmd("ArrowUp", { ...list, editing: "replace" })).toEqual({
+      type: "moveChoice",
+      direction: "up",
+    })
+  })
+
+  it("keeps the other editing keys", () => {
+    expect(cmd("Enter", list)).toEqual({ type: "commitEdit", move: "down" })
+    expect(cmd("Escape", list)).toEqual({ type: "cancelEdit" })
+    expect(cmd("ArrowLeft", list)).toBeNull()
+    expect(cmd("ArrowRight", { ...list, editing: "replace" })).toEqual({
+      type: "commitEdit",
+      move: "right",
+    })
+    for (const k of ["Shift+ArrowDown", "Alt+ArrowDown", "Mod+ArrowUp"]) {
+      expect(cmd(k, list)).toBeNull()
+    }
+  })
+})

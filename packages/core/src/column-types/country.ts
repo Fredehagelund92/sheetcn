@@ -1,4 +1,4 @@
-import { defineColumnType } from "../type-def.js"
+import { defineColumnType, type CellChoice } from "../type-def.js"
 import type { ParseResult } from "../types.js"
 import { fail, ok } from "../values.js"
 import { COUNTRY_CODES } from "./country-codes.js"
@@ -16,6 +16,8 @@ type PreparedCountry = CountryOptions & {
   /** Folded names (in the column's language and in English) to codes. */
   byName: ReadonlyMap<string, string>
   byAlpha3: ReadonlyMap<string, string>
+  /** Every country by name, built when an editor first lists them. */
+  choices?: readonly CellChoice<string>[]
 }
 
 // Names fold case, accents and curly apostrophes ("Côte d’Ivoire").
@@ -109,4 +111,10 @@ export const countryType = defineColumnType<
   compare: (a, b, p) => collator.compare(nameOf(a, p) ?? a, nameOf(b, p) ?? b),
   filters: [anyOfFilter(parseCountry), emptyFilter()],
   edit: "popup",
+  choices: (p) => {
+    p.choices ??= [...COUNTRY_CODES.keys()]
+      .map((code) => ({ value: code, label: nameOf(code, p) ?? code }))
+      .sort((a, b) => collator.compare(a.label, b.label))
+    return p.choices
+  },
 })
